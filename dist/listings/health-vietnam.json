@@ -1,0 +1,37 @@
+{
+  "id": "health-vietnam",
+  "kind": "mcp",
+  "name": "Health Vietnam",
+  "summary": "Evidence-based healthcare research, WHO Asia-Pacific clinical calculators, and multilingual medical resource lookup over Streamable HTTP.",
+  "description": "Health Vietnam's zero-auth remote MCP server over Streamable HTTP (https://healthvietnam.com/mcp). Provides read-only medical guide search, knowledge-graph lookups, WHO Asia-Pacific anthropometric and clinical calculation helpers, clinical methodology references, and Vietnamese healthcare directory search across multiple languages. Informational only and non-diagnostic.",
+  "author": "Health Vietnam",
+  "homepage_url": "https://github.com/healthvietnam/healthvietnam.com",
+  "icon_url": "",
+  "trust": "community",
+  "install_count": 0,
+  "version": "1.0.0",
+  "featured": false,
+  "categories": [
+    "research",
+    "knowledge"
+  ],
+  "tags": [
+    "health",
+    "medical",
+    "nutrition",
+    "calculators",
+    "vietnam",
+    "remote-mcp"
+  ],
+  "surfaces": [
+    "coder",
+    "ide",
+    "editor"
+  ],
+  "payload": {
+    "kind": "mcp",
+    "transport": "http",
+    "serverLabel": "health-vietnam",
+    "serverUrl": "https://healthvietnam.com/mcp"
+  }
+}
