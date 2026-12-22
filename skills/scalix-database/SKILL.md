@@ -9,7 +9,7 @@ metadata:
   title: ScalixNova Database
   summary: "Provision and operate ScalixNova serverless PostgreSQL with branching, PITR, SQL, and pgvector."
   author: Scalix World
-  version: 1.6.1
+  version: 1.6.4
   trust: official
   categories:
     - development

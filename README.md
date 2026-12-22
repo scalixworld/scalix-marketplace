@@ -90,6 +90,6 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md). Short version: add one folder or file,
 
 ## License & Ownership
 
-Catalog definitions and generator tooling in this repository are open-sourced under the MIT License — see [LICENSE](./LICENSE). **Scalix Cloud**, **Scalix Coder**, **Scalix IDE**, and **Scalix Editor** are proprietary, closed-source products owned by **Scalix World Pvt Ltd** (India) and licensed internationally via **Energy FW Ltd** (UK).
+Catalog definitions and generator tooling in this repository are open-sourced under the MIT License — see [LICENSE](./LICENSE). **Scalix Cloud**, **Scalix Coder**, **Scalix IDE**, and **Scalix Editor** are proprietary, closed-source products owned by **Scalix World Pvt Ltd** (India).
 
 © 2026 Scalix World Pvt Ltd · [Terms](https://scalix.world/terms) · [Privacy](https://scalix.world/privacy) · [Security](https://scalix.world/security)

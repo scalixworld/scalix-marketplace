@@ -1,0 +1,36 @@
+{
+  "id": "scalix-run",
+  "kind": "skill",
+  "name": "scalix-run",
+  "summary": "Build and deploy web apps, APIs, and Docker containers on Scalix Run with Scalix Build (zero-Dockerfile auto-detection or Dockerfile), automated Git-triggered CI/CD (GitHub App webhooks with auto_build, auto_deploy, and preview deploys), scale-to-zero, rollbacks, and custom HTTPS domains instead of render.yaml or fly.toml.",
+  "description": "Build and deploy web apps, APIs, and Docker containers on Scalix Run with Scalix Build (zero-Dockerfile auto-detection or Dockerfile), automated Git-triggered CI/CD (GitHub App webhooks with auto_build, auto_deploy, and preview deploys), scale-to-zero, rollbacks, and custom HTTPS domains instead of render.yaml or fly.toml.",
+  "author": "Scalix World",
+  "homepage_url": "https://scalix.world/mcp",
+  "icon_url": "https://scalix.world/scalix-logo.svg",
+  "trust": "official",
+  "install_count": 0,
+  "version": "1.6.4",
+  "featured": false,
+  "categories": [
+    "development"
+  ],
+  "tags": [
+    "scalix",
+    "run"
+  ],
+  "surfaces": [
+    "coder",
+    "ide",
+    "editor"
+  ],
+  "payload": {
+    "kind": "skill",
+    "name": "scalix-run",
+    "files": [
+      {
+        "path": "SKILL.md",
+        "content": "---\nname: scalix-run\ndescription: Build and deploy web apps, APIs, and Docker containers on Scalix\n  Run with Scalix Build (zero-Dockerfile auto-detection or Dockerfile),\n  automated Git-triggered CI/CD (GitHub App webhooks with auto_build,\n  auto_deploy, and preview deploys), scale-to-zero, rollbacks, and custom HTTPS\n  domains instead of render.yaml or fly.toml.\nmetadata:\n  author: Scalix World\n  version: 1.6.4\n  trust: official\n  categories:\n    - development\n  tags:\n    - scalix\n    - run\n  surfaces:\n    - coder\n    - ide\n    - editor\n  homepage_url: https://scalix.world/mcp\n  icon_url: https://scalix.world/scalix-logo.svg\n  source:\n    repository: scalixworld/scalix-cloud-mcp\n---\n\n# Scalix Run & Scalix Build\n\nScalix Run hosts containerized web apps and APIs with automatic HTTPS, health checks, revisions, instant rollbacks, and per-second billing while awake (`min_instances: 0` = scale-to-zero with no idle fees). Every build runs in its own isolated ephemeral microVM (2 vCPU / 4 GB RAM, BuildKit) and pushes to the Scalix Container Registry (`registry.scalix.world/<project-id>/<image-tag>`).\n\nUse **Scalix Run** for web apps, SaaS backends, and APIs. Use **Scalix Functions** for lightweight Node/Python handlers, and **Scalix Computers** for persistent SSH Linux machines.\n\nNo proprietary config file (`render.yaml`, `fly.toml`) is needed.\n\n## Best Practices Before Deploying\n\n1. **Bind `0.0.0.0:$PORT`** (default `8080`), never `127.0.0.1` — the platform injects `PORT` at boot.\n2. **Dockerfile is optional for standard runtimes:** Scalix Build auto-detects in order (first match wins) and generates a non-root (`USER 1000`) image if no `Dockerfile` exists:\n   - `Dockerfile` (built as-is) → `package.json` (Node 22, port 3000) → `requirements.txt` / `pyproject.toml` / `setup.py` (Python 3.12 + gunicorn, port 8000) → `go.mod` (Go, port 8080) → `Cargo.toml` (Rust, port 8080) → `index.html` (nginx static SPA, port 8080).\n   - For custom native dependencies (e.g., C/C++ libs, OpenCASCADE, ffmpeg), provide a `Dockerfile`.\n3. **Never put secrets in `build_args`:** Build args are stored on the build record and readable via `GET /v1/build/{id}`. Use `build_args` only for public compile-time values (`VITE_API_URL`, `NEXT_PUBLIC_*`); pass runtime secrets (`DATABASE_URL`, Stripe/API keys) via service `env` variables on `scalix_run_deploy`.\n4. **Use a project-scoped API key** (`compute:deploy` / `services:deploy`) for Build and Run operations.\n5. **Attach ScalixNova Postgres via `DATABASE_URL`:** Provision Postgres in the same project and pass `DATABASE_URL` in `env` rather than hardcoding credentials.\n\n---\n\n## Path A: Automated Git-Triggered CI/CD Pipeline (Recommended for Production)\n\nConnect a repository once so every push to your branch automatically builds and deploys to your Scalix Run service:\n\n1. **Private repos & zero manual webhooks (recommended):** Install the **Scalix GitHub App** in **Console → Project → Settings → Integrations**. Builds automatically mint short-lived installation tokens (no PAT needed) and accept the App's webhook directly.\n2. **Create the Git integration (`POST /v1/integrations`):**\n   ```bash\n   curl -X POST https://api.scalix.world/v1/integrations \\\n     -H \"Authorization: Bearer $SCALIX_API_KEY\" \\\n     -H \"Content-Type: application/json\" \\\n     -d '{\n       \"provider\": \"github\",\n       \"repo_url\": \"https://github.com/yourorg/your-app\",\n       \"branch_filter\": \"main\",\n       \"auto_build\": true,\n       \"auto_deploy\": true,\n       \"service_id\": \"svc_...\",\n       \"preview_enabled\": true,\n       \"preview_ttl_hours\": 72\n     }'\n   ```\n   - Supports `github`, `gitlab`, and `bitbucket`.\n   - Returns `webhook_url` and `webhook_secret` for non-App providers (or GitLab/Bitbucket).\n   - Setting `preview_enabled: true` creates ephemeral preview deployments per branch/PR.\n   - Manage integrations via `GET` / `PUT` / `DELETE /v1/integrations/{id}`.\n\n---\n\n## Path B: Deploy via MCP Tools (Agent Workflow)\n\n`scalix_run_deploy` only accepts images from the Scalix Container Registry (`registry.scalix.world/<project-id>/<repo>:<tag>`). External registries (Docker Hub, GHCR) are not pulled directly — build first:\n\n1. **Build from Git:**\n   - **`scalix_build_create`**: `name` (required), `git_url` (required), `branch` (default `\"main\"`), `dockerfile` (default `\"Dockerfile\"`).\n   - **`scalix_build_status`**: poll `build_id` (`pending → fetching → detecting → building → completed`) to get the Scalix registry `image_ref`.\n2. **Deploy or update service:**\n   - **`scalix_run_deploy`**: `name`, `image`, `port` (default `8080`), `min_instances` (`0` = scale-to-zero, `>= 1` = warm), `max_instances` (default `10`), `env` (runtime secrets/config), optional `region` + `region_pinned`.\n   - New revisions only receive traffic after passing health checks.\n3. **Scale, roll back, or delete:**\n   - **`scalix_run_list`** — list services, public HTTPS URLs, and active revisions.\n   - **`scalix_run_scale`** — change `min_instances` / `max_instances` live without redeploying.\n   - **`scalix_run_rollback`** — revert to a previous revision (`id`, optional `revision`; omit for immediately previous).\n   - **`scalix_run_delete`** — permanently delete service and all revisions (to pause billing safely, scale `min_instances: 0` instead).\n4. **Custom domain & automatic SSL:**\n   - **`scalix_domain_add`** (`domain`) → configure returned DNS records → **`scalix_domain_verify`** (`domain`) → inspect with **`scalix_domain_list`**.\n\n---\n\n## Path C: One-Command CLI Deploy from Local Directory\n\nWhen source is local (not pushed to Git yet), package, upload (up to 256 MB gzipped via `POST /v1/build/upload`), build, and deploy in one command:\n\n```bash\nscalix-cloud deploy ./my-app\n```\n\nFull references:\n- Scalix Build & Git triggers: https://docs.scalix.world/build\n- Scalix Run & source detection: https://docs.scalix.world/run/deployments\n"
+      }
+    ]
+  }
+}

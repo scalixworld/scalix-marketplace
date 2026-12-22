@@ -10,7 +10,7 @@ metadata:
   title: Scalix AI
   summary: "OpenAI-compatible AI inference on Scalix Cloud: chat, streaming, embeddings, speech, RAG, and web research."
   author: Scalix World
-  version: 1.6.1
+  version: 1.6.4
   trust: official
   categories:
     - development

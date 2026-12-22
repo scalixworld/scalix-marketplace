@@ -8,7 +8,7 @@ metadata:
   title: Scalix Platform
   summary: "Operate Scalix Cloud via remote MCP, plain-HTTP API, or CLI with OAuth 2.1 or API key auth."
   author: Scalix World
-  version: 1.6.1
+  version: 1.6.4
   trust: official
   categories:
     - development
@@ -47,7 +47,7 @@ This plugin ships the MCP server config (`.mcp.json`), pointing at the hosted en
 
 - **Endpoint**: `https://api.scalix.world/v1/mcp` (JSON-RPC 2.0 over Streamable HTTP)
 - **Authentication**: All `POST` / `GET` requests to `/v1/mcp` require a valid Bearer credential (`OAuth 2.1` access token or `scalix_at_...` API key). Unauthenticated requests return HTTP `401` with an RFC 9728 `WWW-Authenticate` challenge pointing to `https://api.scalix.world/.well-known/oauth-protected-resource` so OAuth-capable clients automatically launch the browser consent flow.
-- 53 tools across 16 families, measured live (`db 9 · computer 9 · storage 6 · run 5 · crew 3 · domain 3 · fn 3 · kv 3 · ai 2 · build 2 · events 2 · project 2 · auth 1 · cron 1 · sandbox 1 · status 1`). Counts move with deploy gates: `scalix_search` and `scalix_usage` are withheld when their flags are off, and the computer/crew families appear only when `SCALIX_COMPUTERS_ENABLED` / `SCALIX_CREW_ENABLED` are on. Do not quote a fixed number in public material — measure it with `tools/list` (the org repo's `ops/tools/registry-health.py` guards the registry description against the live count). Every tool call runs with the permissions, metering, and audit trail of the OAuth token or API key that makes it.
+- 50 tools across 18 families, verified against `crates/mcp-server/src/tools.rs` (`computer 9 · storage 6 · run 5 · db 4 · crew 3 · domain 3 · fn 3 · kv 3 · ai 2 · build 2 · events 2 · project 2 · auth 1 · cron 1 · sandbox 1 · search 1 · status 1 · usage 1`). Counts move with deploy gates: `scalix_search` and `scalix_usage` are withheld when their flags are off, and the computer/crew families appear only when `SCALIX_COMPUTERS_ENABLED` / `SCALIX_CREW_ENABLED` are on. Do not quote a fixed number in public material — measure it with `tools/list` (the org repo's `ops/tools/registry-health.py` guards the registry description against the live count). Every tool call runs with the permissions, metering, and audit trail of the OAuth token or API key that makes it.
 
 Prefer the MCP tools for platform operations (provisioning, deploys, listing resources) — they are the same control plane as the console.
 
@@ -71,7 +71,7 @@ curl -sf https://api.scalix.world/.well-known/oauth-protected-resource
 curl -X POST https://api.scalix.world/v1/mcp \
   -H "Authorization: Bearer $SCALIX_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'        # 53 tools (measure; gates move it)
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'        # 50 tools (measure; gates move it)
 ```
 
 ## CLI

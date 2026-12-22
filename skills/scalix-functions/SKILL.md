@@ -9,7 +9,7 @@ metadata:
   title: Scalix Functions
   summary: "Deploy and invoke serverless Node and Python functions or container images on Scalix Cloud."
   author: Scalix World
-  version: 1.6.1
+  version: 1.6.4
   trust: official
   categories:
     - development
@@ -54,6 +54,16 @@ export default async function handler(req: Request) {
 scalix-cloud fn deploy api --source ./api --runtime node    # from source
 scalix-cloud fn deploy api --image registry/img:v1          # from a container image
 ```
+
+## Web apps need the HTTPS handler
+
+A function in the default `handler` mode runs the platform runner per request and answers with the invoke envelope — no browser can load it. For a web app, deploy the raw HTTPS handler instead: the function URL proxies the request straight to your app's own server, which must bind `0.0.0.0:$PORT` (the image's ENTRYPOINT is the app).
+
+```bash
+scalix-cloud fn deploy web --image registry/web:v1 --runtime node --mode http
+```
+
+Over MCP the same choice is `invocation_mode: "http"` on `scalix_fn_deploy` (default `handler`), with `http_trigger` (default `true`) controlling whether the public URL `https://{name}.fn.{domain}` is published at all. Image boots are gated on the node (`SCALIX_RUN_OCI_ENABLED`); if a node has them disabled it answers so instead of failing silently.
 
 ## Invoke and manage
 

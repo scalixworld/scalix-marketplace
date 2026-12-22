@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-17T15:46:20.031Z",
-  "count": 44,
+  "generated_at": "2026-12-22T18:47:21.251Z",
+  "count": 45,
   "listings": [
     {
       "id": "scalix-cloud",
@@ -12,7 +12,7 @@
       "icon_url": "https://scalix.world/scalix-logo.png",
       "trust": "official",
       "install_count": 0,
-      "version": "1.6.1",
+      "version": "1.6.4",
       "featured": true,
       "categories": [
         "cloud",
@@ -477,7 +477,7 @@
       "icon_url": "https://scalix.world/scalix-logo.svg",
       "trust": "official",
       "install_count": 0,
-      "version": "1.6.1",
+      "version": "1.6.4",
       "featured": false,
       "categories": [
         "development"
@@ -502,7 +502,7 @@
       "icon_url": "https://scalix.world/scalix-logo.svg",
       "trust": "official",
       "install_count": 0,
-      "version": "1.6.1",
+      "version": "1.6.4",
       "featured": false,
       "categories": [
         "development"
@@ -527,7 +527,7 @@
       "icon_url": "https://scalix.world/scalix-logo.svg",
       "trust": "official",
       "install_count": 0,
-      "version": "1.6.1",
+      "version": "1.6.4",
       "featured": false,
       "categories": [
         "development"
@@ -552,7 +552,7 @@
       "icon_url": "https://scalix.world/scalix-logo.svg",
       "trust": "official",
       "install_count": 0,
-      "version": "1.6.1",
+      "version": "1.6.4",
       "featured": false,
       "categories": [
         "development"
@@ -560,6 +560,31 @@
       "tags": [
         "scalix",
         "platform"
+      ],
+      "surfaces": [
+        "coder",
+        "ide",
+        "editor"
+      ]
+    },
+    {
+      "id": "scalix-run",
+      "kind": "skill",
+      "name": "scalix-run",
+      "summary": "Build and deploy web apps, APIs, and Docker containers on Scalix Run with Scalix Build (zero-Dockerfile auto-detection or Dockerfile), automated Git-triggered CI/CD (GitHub App webhooks with auto_build, auto_deploy, and preview deploys), scale-to-zero, rollbacks, and custom HTTPS domains instead of render.yaml or fly.toml.",
+      "author": "Scalix World",
+      "homepage_url": "https://scalix.world/mcp",
+      "icon_url": "https://scalix.world/scalix-logo.svg",
+      "trust": "official",
+      "install_count": 0,
+      "version": "1.6.4",
+      "featured": false,
+      "categories": [
+        "development"
+      ],
+      "tags": [
+        "scalix",
+        "run"
       ],
       "surfaces": [
         "coder",

@@ -57,7 +57,7 @@ This repo is a curated, Git-backed catalog. There is no submission endpoint and 
 
 ## Maintainer skill sync
 
-Flagship Scalix skills (`scalix-ai`, `scalix-database`, `scalix-functions`, `scalix-platform`) are synced from `scalixworld/scalix-cloud-mcp`; avoid editing those files by hand:
+Flagship Scalix skills (`scalix-ai`, `scalix-database`, `scalix-functions`, `scalix-platform`, `scalix-run`) are synced from `scalixworld/scalix-cloud-mcp`; avoid editing those files by hand:
 
 ```bash
 node scripts/sync-skills.mjs --from <path-to-scalix-cloud-mcp>
