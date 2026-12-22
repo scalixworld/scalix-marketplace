@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-25T10:29:24.236Z",
-  "count": 43,
+  "generated_at": "2026-12-17T15:46:20.031Z",
+  "count": 44,
   "listings": [
     {
       "id": "scalix-cloud",
@@ -902,6 +902,37 @@
       ],
       "transport": "stdio",
       "command": "npx"
+    },
+    {
+      "id": "health-vietnam",
+      "kind": "mcp",
+      "name": "Health Vietnam",
+      "summary": "Evidence-based healthcare research, WHO Asia-Pacific clinical calculators, and multilingual medical resource lookup over Streamable HTTP.",
+      "author": "Health Vietnam",
+      "homepage_url": "https://github.com/healthvietnam/healthvietnam.com",
+      "icon_url": "",
+      "trust": "community",
+      "install_count": 0,
+      "version": "1.0.0",
+      "featured": false,
+      "categories": [
+        "research",
+        "knowledge"
+      ],
+      "tags": [
+        "health",
+        "medical",
+        "nutrition",
+        "calculators",
+        "vietnam",
+        "remote-mcp"
+      ],
+      "surfaces": [
+        "coder",
+        "ide",
+        "editor"
+      ],
+      "transport": "http"
     },
     {
       "id": "huggingface",
