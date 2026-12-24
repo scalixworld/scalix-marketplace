@@ -1,0 +1,31 @@
+id: mechlink
+name: MechLink
+summary: "Connect AI agents to Autodesk Fusion 360 and SmartCAM-AI for CAD modeling, native B-Rep DFM audits, CNC G-code generation, and BOM quoting."
+description: "MechLink's hosted MCP server over Streamable HTTP (https://mechlink.online/mcp) with OAuth 2.1 authentication. Connects agents to Autodesk Fusion 360 and SmartCAM-AI for millimetre-native 3D CAD modeling, native B-Rep manufacturability and clearance audits, engineering standards search, CNC G-code and M-code generation, BOM quoting, and DNC workflows."
+author: MechLink
+homepage_url: https://mechlink.online/docs
+icon_url: https://scalix.world/logos/marketplace/mechlink.svg
+trust: verified
+version: 1.0.0
+featured: false
+categories:
+  - design
+  - engineering
+tags:
+  - mechlink
+  - cad
+  - cam
+  - fusion-360
+  - cnc
+  - dfm
+  - manufacturing
+  - mechanical-engineering
+surfaces:
+  - coder
+  - ide
+  - editor
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: mechlink
+  serverUrl: https://mechlink.online/mcp
