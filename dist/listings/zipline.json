@@ -1,0 +1,36 @@
+{
+  "id": "zipline",
+  "kind": "mcp",
+  "name": "Zipline",
+  "summary": "List GitHub Actions runs on Zipline runners, read job logs, rerun or cancel jobs, and check run costs.",
+  "description": "Zipline's hosted MCP server over Streamable HTTP (https://zipline.fast/mcp). Authenticates via OAuth through GitHub so coding agents can find a failed CI job, read its log, and run it again. Covers GitHub Actions jobs that run on Zipline's Linux runners and needs a Zipline account.",
+  "author": "Zipline",
+  "homepage_url": "https://zipline.fast/docs/mcp",
+  "icon_url": "",
+  "trust": "community",
+  "install_count": 0,
+  "version": "1.0.0",
+  "featured": false,
+  "categories": [
+    "devtools",
+    "development"
+  ],
+  "tags": [
+    "zipline",
+    "github-actions",
+    "ci",
+    "logs",
+    "remote-mcp"
+  ],
+  "surfaces": [
+    "coder",
+    "ide",
+    "editor"
+  ],
+  "payload": {
+    "kind": "mcp",
+    "transport": "http",
+    "serverLabel": "zipline",
+    "serverUrl": "https://zipline.fast/mcp"
+  }
+}
