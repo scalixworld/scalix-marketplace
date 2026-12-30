@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T14:08:11.059Z",
-  "count": 46,
+  "generated_at": "2026-12-30T14:12:27.420Z",
+  "count": 47,
   "listings": [
     {
       "id": "scalix-cloud",
@@ -591,6 +591,33 @@
         "ide",
         "editor"
       ]
+    },
+    {
+      "id": "altworthy",
+      "kind": "mcp",
+      "name": "Altworthy",
+      "summary": "Find alternatives to Big Tech apps and check who owns each product.",
+      "author": "Scheduled B.V.",
+      "homepage_url": "https://altworthy.com/agents",
+      "icon_url": "https://altworthy.com/icon-512.png",
+      "trust": "community",
+      "install_count": 0,
+      "version": "1.0.0",
+      "featured": false,
+      "categories": [
+        "research"
+      ],
+      "tags": [
+        "software",
+        "ownership",
+        "alternatives"
+      ],
+      "surfaces": [
+        "coder",
+        "ide",
+        "editor"
+      ],
+      "transport": "http"
     },
     {
       "id": "atlassian",
