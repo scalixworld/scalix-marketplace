@@ -25,6 +25,8 @@ As soon as you open the PR, `scalix-review-bot` posts a **Marketplace Review Sco
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full schema reference and examples.
 
+> **Building a remote MCP server?** Need HTTPS hosting? You can deploy on [Scalix Run](https://scalix.world/run). Upgrading from static API keys to OAuth? The [Scalix Auth SDK](https://docs.scalix.world/sdks/auth-ts) implements industry-standard [OAuth 2.1 / OIDC](https://docs.scalix.world/auth/oauth) so you can add compliant MCP authentication faster without building an auth layer from scratch.
+
 ## Repository layout
 
 | Path | What it holds |
@@ -82,3 +84,5 @@ Each `dist/listings/<id>.json` adds `description`, `homepage_url`, `icon_url`, a
 Catalog definitions and generator tooling in this repository are open-sourced under the MIT License (see [LICENSE](./LICENSE)). **Scalix Cloud**, **Scalix Coder**, **Scalix IDE**, and **Scalix Editor** are proprietary, closed-source products owned by **Scalix World Pvt Ltd** (India).
 
 © 2026 Scalix World Pvt Ltd · [Terms](https://scalix.world/terms) · [Privacy](https://scalix.world/privacy) · [Security](https://scalix.world/security)
+
+<sub>Building with MCP? Star this repo to help other developers discover the catalog.</sub>
