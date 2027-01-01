@@ -1,0 +1,25 @@
+id: altworthy
+name: Altworthy
+summary: Find alternatives to Big Tech apps and check who owns each product.
+description: Compare software by ownership, license and price using dated sources. Lookups need no account or API key. Submitting a product or correction and checking its status require OAuth.
+author: Scheduled B.V.
+homepage_url: https://altworthy.com/agents
+icon_url: https://altworthy.com/icon-512.png
+trust: community
+version: 1.0.0
+featured: false
+categories:
+  - research
+tags:
+  - software
+  - ownership
+  - alternatives
+surfaces:
+  - coder
+  - ide
+  - editor
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: altworthy
+  serverUrl: https://altworthy.com/mcp
