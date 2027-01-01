@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T14:08:11.059Z",
-  "count": 46,
+  "generated_at": "2026-12-25T07:41:09.618Z",
+  "count": 47,
   "listings": [
     {
       "id": "scalix-cloud",
@@ -1056,6 +1056,37 @@
       ],
       "transport": "stdio",
       "command": "npx"
+    },
+    {
+      "id": "magic-hour",
+      "kind": "mcp",
+      "name": "Magic Hour",
+      "summary": "Create and edit video, images, and audio, including image to video, face swap, lip sync, and video translation.",
+      "author": "Magic Hour",
+      "homepage_url": "https://magichour.ai/mcp",
+      "icon_url": "",
+      "trust": "community",
+      "install_count": 0,
+      "version": "1.0.0",
+      "featured": false,
+      "categories": [
+        "design",
+        "media"
+      ],
+      "tags": [
+        "magic-hour",
+        "video",
+        "image",
+        "audio",
+        "lip-sync",
+        "face-swap"
+      ],
+      "surfaces": [
+        "coder",
+        "ide",
+        "editor"
+      ],
+      "transport": "http"
     },
     {
       "id": "mechlink",
