@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import dns from 'node:dns/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -8,6 +9,7 @@ import {
   buildCatalog,
   buildIndex,
   isPlainRecord,
+  isPrivateHost,
   isPublicHttpsUrl,
   looksLikeSecret,
   validateCatalogDns,
@@ -32,12 +34,26 @@ export interface ReviewCounts {
   suggestion: number;
 }
 
+export interface ProbeResult {
+  file: string;
+  id: string;
+  kind: 'mcp' | 'skill' | 'rule' | 'subagent';
+  mcpStatus?: 'pass' | 'auth_oauth' | 'auth_required' | 'warn' | 'skipped';
+  mcpDetail?: string;
+  homepageStatus?: 'pass' | 'warn' | 'missing';
+  homepageDetail?: string;
+  iconStatus?: 'pass' | 'warn' | 'missing';
+  iconDetail?: string;
+}
+
 export interface ReviewReport {
   status: 'pass' | 'fail';
-  recommendation: 'Merge' | 'Address before merge';
+  recommendation: 'Merge' | 'Merge (with polish suggestions)' | 'Address before merge';
   counts: ReviewCounts;
   ai_review_status: 'completed' | 'skipped' | 'error';
   ai_review_note: string;
+  probe_status?: 'completed' | 'skipped';
+  probes?: ProbeResult[];
   findings: ReviewFinding[];
   maintainer_checks: string[];
   reviewed_files: string[];
@@ -46,17 +62,21 @@ export interface ReviewReport {
 
 export interface ReviewOptions {
   repoRoot: string;
+  trustedRepoRoot?: string;
   changedFiles?: string[];
   addedLines?: Array<{ file: string; line: number; text: string }>;
   diffText?: string;
   isExternal?: boolean;
   skipAi?: boolean;
+  probe?: boolean;
   aiApiKey?: string;
   aiBaseUrl?: string;
   aiModel?: string;
   checkAll?: boolean;
   /** Test seam for deterministic DNS policy checks; production uses dns.lookup. */
   dnsLookup?: CatalogDnsLookup;
+  /** Test seam for live HTTP/MCP probes. */
+  probeFetch?: typeof fetch;
 }
 
 export const BOT_MARKER = '<!-- scalix-review-bot -->';
@@ -401,7 +421,7 @@ export function buildMaintainerChecks(repoRoot: string, changedFiles: string[]):
       const serverUrl = normalizedPublicUrl(doc.payload.serverUrl);
       if (doc.payload.transport === 'http' && serverUrl) {
         add(
-          `Probe MCP discovery (\`${relFile}\`): ${inlineCode(`curl -sS -X POST ${shellQuote(serverUrl)} -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`)}`,
+          `Probe MCP initialize (\`${relFile}\`): ${inlineCode(`curl -sS -X POST ${shellQuote(serverUrl)} -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"scalix-qc","version":"1.0"}}}'`)}`,
         );
       } else if (doc.payload.transport === 'stdio' && doc.payload.command === 'npx' && Array.isArray(doc.payload.args)) {
         const npmSpec = doc.payload.args.find(arg =>
@@ -504,31 +524,32 @@ function gitChangedFiles(repoRoot: string, baseRef: string, headRef: string): {
   diffText: string;
 } {
   const range = `${baseRef}...${headRef}`;
+  const gitBase = ['-c', 'core.hooksPath=/dev/null'];
   let changedOut = '';
   let diffText = '';
   try {
-    changedOut = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRT', range], {
+    changedOut = execFileSync('git', [...gitBase, 'diff', '--name-only', '--diff-filter=ACMRT', range], {
       cwd: repoRoot,
       encoding: 'utf-8',
     });
-    diffText = execFileSync('git', ['diff', '--unified=0', range], {
+    diffText = execFileSync('git', [...gitBase, 'diff', '--unified=0', range], {
       cwd: repoRoot,
       encoding: 'utf-8',
       maxBuffer: 8 * 1024 * 1024,
     });
   } catch {
     const fallbackRange = baseRef;
-    changedOut = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRT', fallbackRange], {
+    changedOut = execFileSync('git', [...gitBase, 'diff', '--name-only', '--diff-filter=ACMRT', fallbackRange], {
       cwd: repoRoot,
       encoding: 'utf-8',
     });
-    diffText = execFileSync('git', ['diff', '--unified=0', fallbackRange], {
+    diffText = execFileSync('git', [...gitBase, 'diff', '--unified=0', fallbackRange], {
       cwd: repoRoot,
       encoding: 'utf-8',
       maxBuffer: 8 * 1024 * 1024,
     });
   }
-  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], {
+  const untracked = execFileSync('git', [...gitBase, 'ls-files', '--others', '--exclude-standard'], {
     cwd: repoRoot,
     encoding: 'utf-8',
   });
@@ -685,19 +706,494 @@ function escapeCell(text: string): string {
     .replace(/\r?\n/g, ' ');
 }
 
+const BOT_USER_AGENT = 'ScalixMarketplaceBot/1.0 (+https://scalix.world/agent-catalog)';
+const PROBE_TIMEOUT_MS = 10_000;
+const MAX_PROBE_REDIRECTS = 3;
+const MAX_PROBE_BODY_BYTES = 65_536;
+const MAX_PROBED_LISTINGS = 15;
+const PROBE_CONCURRENCY = 4;
+
+const defaultDnsLookup: CatalogDnsLookup = async (hostname: string) =>
+  dns.lookup(hostname, { all: true, verbatim: true });
+
+function sanitizeProbeText(value: string, maxLen = 120): string {
+  return value.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+}
+
+function hasSymlinkInPath(repoRoot: string, relFile: string): boolean {
+  const parts = relFile.split('/').filter(Boolean);
+  let cur = repoRoot;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    try {
+      if (fs.lstatSync(cur).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function assertPublicDnsUrl(url: string, dnsLookup: CatalogDnsLookup): Promise<void> {
+  if (!isPublicHttpsUrl(url)) {
+    throw new Error(`Refused non-public URL during probe: ${url}`);
+  }
+  const hostname = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  let answers: Array<{ address: string; family: number }>;
+  try {
+    answers = await dnsLookup(hostname, { all: true });
+  } catch (err) {
+    throw new Error(`DNS lookup failed for ${hostname}: ${(err as Error).message}`);
+  }
+  if (!Array.isArray(answers) || answers.length === 0) {
+    throw new Error(`DNS returned no addresses for ${hostname}`);
+  }
+  for (const answer of answers) {
+    if (isPrivateHost(answer.address)) {
+      throw new Error(`Refused private DNS address ${answer.address} for ${hostname}`);
+    }
+  }
+}
+
+async function safePublicFetch(
+  url: string,
+  init: RequestInit,
+  fetchFn: typeof fetch,
+  dnsLookup: CatalogDnsLookup,
+): Promise<{ response: Response; finalUrl: string }> {
+  let currentUrl = url;
+  let currentInit = { ...init };
+  for (let hop = 0; hop <= MAX_PROBE_REDIRECTS; hop++) {
+    await assertPublicDnsUrl(currentUrl, dnsLookup);
+    const res = await fetchFn(currentUrl, {
+      ...currentInit,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      const loc = res.headers.get('location');
+      if (!loc) return { response: res, finalUrl: currentUrl };
+      const nextUrl = new URL(loc, currentUrl).href;
+      await assertPublicDnsUrl(nextUrl, dnsLookup);
+      if (res.status === 303 && currentInit.method === 'POST') {
+        const { body: _dropped, ...rest } = currentInit;
+        currentInit = { ...rest, method: 'GET' };
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+    return { response: res, finalUrl: currentUrl };
+  }
+  throw new Error(`Too many redirects (> ${MAX_PROBE_REDIRECTS})`);
+}
+
+async function readBoundedResponseBody(res: Response, isSse: boolean): Promise<string> {
+  if (!res.body) return (await res.text()).slice(0, MAX_PROBE_BODY_BYTES);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let totalBytes = 0;
+  try {
+    while (totalBytes < MAX_PROBE_BODY_BYTES) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = MAX_PROBE_BODY_BYTES - totalBytes;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      totalBytes += slice.byteLength;
+      text += decoder.decode(slice, { stream: true });
+      if (isSse && parseJsonRpcResponse('text/event-stream', text)) {
+        break;
+      }
+    }
+    text += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return text;
+}
+
+function parseJsonRpcResponse(contentType: string, bodyText: string): Record<string, unknown> | null {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return null;
+  if (contentType.includes('text/event-stream') || trimmed.startsWith('event:') || trimmed.startsWith('data:')) {
+    for (const line of trimmed.split(/\r?\n/)) {
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice('data:'.length).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload);
+        if (isPlainRecord(parsed)) return parsed;
+      } catch {
+        // continue scanning SSE frames
+      }
+    }
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function probeListings(params: {
+  repoRoot: string;
+  changedFiles: string[];
+  fetchImpl?: typeof fetch;
+  dnsLookup?: CatalogDnsLookup;
+}): Promise<{ probes: ProbeResult[]; findings: ReviewFinding[]; skippedCount: number }> {
+  const fetchFn = params.fetchImpl ?? fetch;
+  const dnsLookup = params.dnsLookup ?? defaultDnsLookup;
+  const candidateFiles = params.changedFiles.filter(relFile => {
+    if (!SOURCE_FILE_RE.test(relFile)) return false;
+    if (hasSymlinkInPath(params.repoRoot, relFile)) return false;
+    return fs.existsSync(path.join(params.repoRoot, relFile));
+  });
+  const toProbe = candidateFiles.slice(0, MAX_PROBED_LISTINGS);
+  const skippedCount = Math.max(0, candidateFiles.length - toProbe.length);
+
+  const probeOne = async (relFile: string): Promise<{ probe: ProbeResult | null; findings: ReviewFinding[] }> => {
+    const localFindings: ReviewFinding[] = [];
+    const absPath = path.join(params.repoRoot, relFile);
+    const text = fs.readFileSync(absPath, 'utf-8');
+    const parsed = parseSourceMetadata(relFile, text);
+    if (!parsed) return { probe: null, findings: localFindings };
+
+    const { kind, doc } = parsed;
+    const meta = isPlainRecord(doc.metadata) ? doc.metadata : {};
+    const id = typeof doc.id === 'string' ? doc.id : path.basename(path.dirname(relFile));
+    const probe: ProbeResult = { file: relFile, id, kind };
+
+    // 1. Live MCP HTTP initialize probe
+    if (kind === 'mcp' && isPlainRecord(doc.payload) && doc.payload.transport === 'http') {
+      const serverUrl = normalizedPublicUrl(doc.payload.serverUrl);
+      if (serverUrl) {
+        const started = Date.now();
+        try {
+          const { response: res } = await safePublicFetch(
+            serverUrl,
+            {
+              method: 'POST',
+              headers: {
+                'User-Agent': BOT_USER_AGENT,
+                'Content-Type': 'application/json',
+                Accept: 'application/json, text/event-stream',
+              },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'initialize',
+                params: {
+                  protocolVersion: '2025-03-26',
+                  capabilities: {},
+                  clientInfo: { name: 'scalix-review-bot', version: '1.0.0' },
+                },
+              }),
+            },
+            fetchFn,
+            dnsLookup,
+          );
+          const latencyMs = Date.now() - started;
+
+          if (res.status === 200) {
+            const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+            const isSse = ct.includes('text/event-stream');
+            const raw = await readBoundedResponseBody(res, isSse);
+            const rpc = parseJsonRpcResponse(ct, raw);
+            if (rpc && isPlainRecord(rpc.result)) {
+              const info = isPlainRecord(rpc.result.serverInfo) ? rpc.result.serverInfo : null;
+              const name = info && typeof info.name === 'string' ? sanitizeProbeText(info.name, 60) : '';
+              const ver = info && typeof info.version === 'string' ? sanitizeProbeText(info.version, 24) : '';
+              const label = name ? `${name}${ver ? ` v${ver}` : ''}` : 'JSON-RPC initialize OK';
+              probe.mcpStatus = 'pass';
+              probe.mcpDetail = `MCP initialize OK (${label}, ${latencyMs}ms)`;
+            } else if (rpc && isPlainRecord(rpc.error)) {
+              const errMsg = typeof rpc.error.message === 'string' ? sanitizeProbeText(rpc.error.message, 120) : 'JSON-RPC error';
+              probe.mcpStatus = 'warn';
+              probe.mcpDetail = `JSON-RPC error on initialize (${latencyMs}ms)`;
+              localFindings.push({
+                severity: 'WARNING',
+                file: relFile,
+                line: findKeyLine(text, 'serverUrl'),
+                title: 'MCP serverUrl returned a JSON-RPC error on initialize',
+                explanation: `POST initialize to ${serverUrl} returned JSON-RPC error: "${errMsg}". Verify Streamable HTTP MCP initialization.`,
+                source: 'deterministic',
+              });
+            } else {
+              probe.mcpStatus = 'warn';
+              probe.mcpDetail = `HTTP 200 but invalid MCP initialize payload (${latencyMs}ms)`;
+              localFindings.push({
+                severity: 'WARNING',
+                file: relFile,
+                line: findKeyLine(text, 'serverUrl'),
+                title: 'MCP serverUrl returned a non-standard initialize response',
+                explanation: `POST initialize to ${serverUrl} returned HTTP 200 without a valid JSON-RPC result object. Verify Streamable HTTP MCP compatibility.`,
+                source: 'deterministic',
+              });
+            }
+          } else if (res.status === 401) {
+            await res.body?.cancel().catch(() => {});
+            const wwwAuth = res.headers.get('www-authenticate') ?? '';
+            const metaMatch = wwwAuth.match(/resource_metadata="([^"]+)"/i);
+            if (metaMatch) {
+              probe.mcpStatus = 'auth_oauth';
+              probe.mcpDetail = `OAuth 2.1 discovery active (401 + resource_metadata, ${latencyMs}ms)`;
+            } else {
+              probe.mcpStatus = 'auth_required';
+              probe.mcpDetail = `Authentication required (HTTP 401, ${latencyMs}ms)`;
+            }
+            const hasAuthConfig =
+              typeof doc.payload.authorizationEnv === 'string' ||
+              (isPlainRecord(doc.payload.headers) && Object.keys(doc.payload.headers).length > 0);
+            const desc = `${typeof doc.summary === 'string' ? doc.summary : ''} ${typeof doc.description === 'string' ? doc.description : ''}`;
+            if (!hasAuthConfig && !/\b(?:oauth|sign[- ]?in|api key|bearer|token|account|auth)/i.test(desc)) {
+              localFindings.push({
+                severity: 'SUGGESTION',
+                file: relFile,
+                line: findKeyLine(text, 'description'),
+                title: 'Document authentication requirements in description',
+                explanation: 'The endpoint returned HTTP 401 on initialize, but neither authorizationEnv nor authentication details appear in the description.',
+                source: 'deterministic',
+              });
+            }
+          } else if (res.status === 403) {
+            await res.body?.cancel().catch(() => {});
+            probe.mcpStatus = 'warn';
+            probe.mcpDetail = `Blocked with HTTP 403 (${latencyMs}ms)`;
+            localFindings.push({
+              severity: 'WARNING',
+              file: relFile,
+              line: findKeyLine(text, 'serverUrl'),
+              title: 'MCP serverUrl returned HTTP 403 on initialize',
+              explanation: `POST initialize to ${serverUrl} returned HTTP 403. Check WAF or bot-protection rules so standard MCP clients are not blocked.`,
+              source: 'deterministic',
+            });
+          } else {
+            await res.body?.cancel().catch(() => {});
+            probe.mcpStatus = 'warn';
+            probe.mcpDetail = `HTTP ${res.status} (${latencyMs}ms)`;
+            const extraHint = res.status === 405
+              ? ' Verify the endpoint supports Streamable HTTP POST initialize (legacy GET-only SSE is deprecated).'
+              : ' Verify the endpoint URL is live and accepts Streamable HTTP MCP requests.';
+            localFindings.push({
+              severity: 'WARNING',
+              file: relFile,
+              line: findKeyLine(text, 'serverUrl'),
+              title: `MCP serverUrl returned HTTP ${res.status} on initialize`,
+              explanation: `POST initialize to ${serverUrl} returned HTTP ${res.status}.${extraHint}`,
+              source: 'deterministic',
+            });
+          }
+        } catch (err) {
+          probe.mcpStatus = 'warn';
+          probe.mcpDetail = `Unreachable (${sanitizeProbeText((err as Error).message, 80)})`;
+          localFindings.push({
+            severity: 'WARNING',
+            file: relFile,
+            line: findKeyLine(text, 'serverUrl'),
+            title: 'MCP serverUrl failed live initialize probe',
+            explanation: `Could not complete MCP initialize against ${serverUrl}: ${sanitizeProbeText((err as Error).message, 160)}.`,
+            source: 'deterministic',
+          });
+        }
+      }
+    }
+
+    // 2. Homepage URL check
+    const homepageUrl = normalizedPublicUrl(kind === 'skill' ? meta.homepage_url : doc.homepage_url);
+    if (homepageUrl) {
+      try {
+        let { response: res } = await safePublicFetch(
+          homepageUrl,
+          { method: 'HEAD', headers: { 'User-Agent': BOT_USER_AGENT } },
+          fetchFn,
+          dnsLookup,
+        );
+        await res.body?.cancel().catch(() => {});
+        if (res.status === 405 || res.status === 403) {
+          ({ response: res } = await safePublicFetch(
+            homepageUrl,
+            { method: 'GET', headers: { 'User-Agent': BOT_USER_AGENT } },
+            fetchFn,
+            dnsLookup,
+          ));
+          await res.body?.cancel().catch(() => {});
+        }
+        if (res.ok) {
+          probe.homepageStatus = 'pass';
+          probe.homepageDetail = `HTTP ${res.status}`;
+        } else {
+          probe.homepageStatus = 'warn';
+          probe.homepageDetail = `HTTP ${res.status}`;
+          localFindings.push({
+            severity: 'WARNING',
+            file: relFile,
+            line: findKeyLine(text, 'homepage_url'),
+            title: `homepage_url returned HTTP ${res.status}`,
+            explanation: `Verify that ${homepageUrl} is publicly reachable for developers inspecting this listing.`,
+            source: 'deterministic',
+          });
+        }
+      } catch (err) {
+        probe.homepageStatus = 'warn';
+        probe.homepageDetail = `Unreachable (${sanitizeProbeText((err as Error).message, 80)})`;
+        localFindings.push({
+          severity: 'WARNING',
+          file: relFile,
+          line: findKeyLine(text, 'homepage_url'),
+          title: 'homepage_url is unreachable',
+          explanation: `Could not fetch ${homepageUrl}: ${sanitizeProbeText((err as Error).message, 160)}.`,
+          source: 'deterministic',
+        });
+      }
+    } else {
+      probe.homepageStatus = 'missing';
+      probe.homepageDetail = 'Not set';
+    }
+
+    // 3. Icon URL check (and polish tip if missing on MCP)
+    const iconUrl = normalizedPublicUrl(kind === 'skill' ? meta.icon_url : doc.icon_url);
+    if (iconUrl) {
+      try {
+        let { response: res } = await safePublicFetch(
+          iconUrl,
+          { method: 'HEAD', headers: { 'User-Agent': BOT_USER_AGENT } },
+          fetchFn,
+          dnsLookup,
+        );
+        await res.body?.cancel().catch(() => {});
+        if (res.status === 405 || res.status === 403) {
+          ({ response: res } = await safePublicFetch(
+            iconUrl,
+            { method: 'GET', headers: { 'User-Agent': BOT_USER_AGENT } },
+            fetchFn,
+            dnsLookup,
+          ));
+          await res.body?.cancel().catch(() => {});
+        }
+        const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+        const looksLikeImage =
+          ct.startsWith('image/') ||
+          (ct.includes('octet-stream') && /\.(?:png|svg|webp|jpe?g|ico)(?:[?#]|$)/i.test(iconUrl));
+        if (res.ok && looksLikeImage) {
+          probe.iconStatus = 'pass';
+          probe.iconDetail = `HTTP ${res.status} (${sanitizeProbeText(ct.split(';')[0] || 'image', 40)})`;
+        } else if (!res.ok) {
+          probe.iconStatus = 'warn';
+          probe.iconDetail = `HTTP ${res.status}`;
+          localFindings.push({
+            severity: 'WARNING',
+            file: relFile,
+            line: findKeyLine(text, 'icon_url'),
+            title: `icon_url returned HTTP ${res.status}`,
+            explanation: `Verify that ${iconUrl} serves a valid public image asset.`,
+            source: 'deterministic',
+          });
+        } else {
+          probe.iconStatus = 'warn';
+          probe.iconDetail = `Unexpected content-type (${sanitizeProbeText(ct || 'unknown', 40)})`;
+          localFindings.push({
+            severity: 'WARNING',
+            file: relFile,
+            line: findKeyLine(text, 'icon_url'),
+            title: 'icon_url did not return an image Content-Type',
+            explanation: `${iconUrl} returned Content-Type "${sanitizeProbeText(ct || 'none', 60)}". Point icon_url directly to a PNG, SVG, or WebP image.`,
+            source: 'deterministic',
+          });
+        }
+      } catch (err) {
+        probe.iconStatus = 'warn';
+        probe.iconDetail = `Unreachable (${sanitizeProbeText((err as Error).message, 80)})`;
+        localFindings.push({
+          severity: 'WARNING',
+          file: relFile,
+          line: findKeyLine(text, 'icon_url'),
+          title: 'icon_url is unreachable',
+          explanation: `Could not fetch ${iconUrl}: ${sanitizeProbeText((err as Error).message, 160)}.`,
+          source: 'deterministic',
+        });
+      }
+    } else {
+      probe.iconStatus = 'missing';
+      probe.iconDetail = 'Not set';
+      if (kind === 'mcp') {
+        localFindings.push({
+          severity: 'SUGGESTION',
+          file: relFile,
+          line: findKeyLine(text, 'homepage_url'),
+          title: 'Add an icon_url for cleaner catalog cards',
+          explanation: 'Adding a public HTTPS square PNG/SVG icon_url improves how this listing renders in Scalix Coder, IDE, and Editor.',
+          source: 'deterministic',
+        });
+      }
+    }
+
+    return { probe, findings: localFindings };
+  };
+
+  const results: Array<{ probe: ProbeResult | null; findings: ReviewFinding[] }> = new Array(toProbe.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, toProbe.length) }, async () => {
+    while (cursor < toProbe.length) {
+      const idx = cursor++;
+      results[idx] = await probeOne(toProbe[idx]);
+    }
+  });
+  await Promise.all(workers);
+
+  const probes: ProbeResult[] = [];
+  const findings: ReviewFinding[] = [];
+  for (const r of results) {
+    if (r?.probe) probes.push(r.probe);
+    if (r?.findings) findings.push(...r.findings);
+  }
+
+  return { probes, findings, skippedCount };
+}
+
 export function formatReviewComment(report: Omit<ReviewReport, 'comment_markdown'>): string {
   const total = report.findings.length;
+  const blocking = report.counts.critical + report.counts.warning;
   const statusLine =
     total === 0
       ? '**Status:** No Issues Found | **Recommendation:** Merge'
-      : `**Status:** ${total} ${total === 1 ? 'Issue' : 'Issues'} Found | **Recommendation:** Address before merge`;
+      : blocking === 0
+        ? `**Status:** Passed with ${total} Polish ${total === 1 ? 'Suggestion' : 'Suggestions'} | **Recommendation:** Merge (with polish suggestions)`
+        : `**Status:** ${total} ${total === 1 ? 'Issue' : 'Issues'} Found | **Recommendation:** Address before merge`;
+
+  const schemaOk = !report.findings.some(
+    f => f.severity === 'CRITICAL' && (f.title.includes('Catalog') || f.file.startsWith('dist/')),
+  );
+  const securityOk = !report.findings.some(
+    f => f.severity === 'CRITICAL' && /(?:SSRF|DNS|secret|key|credential|token|trust: official|symlink)/i.test(f.title),
+  );
+  const copySuggestions = report.findings.filter(f => f.severity === 'SUGGESTION').length;
+  const probes = report.probes ?? [];
+  const probeSummary =
+    report.probe_status !== 'completed'
+      ? 'SKIPPED (offline mode)'
+      : probes.length === 0
+        ? 'PASS (no external endpoints changed)'
+        : probes.some(p => p.mcpStatus === 'warn' || p.homepageStatus === 'warn' || p.iconStatus === 'warn')
+          ? 'WARN (see live probe table below)'
+          : 'PASS (endpoints and links verified)';
 
   const lines: string[] = [
     BOT_MARKER,
     '',
-    '## Scalix Maintainer Review Summary',
+    '## Scalix Marketplace Review Scorecard',
     '',
     statusLine,
+    '',
+    '| Check | Result |',
+    '|---|---|',
+    `| Schema & Catalog Sync | ${schemaOk ? 'PASS' : 'FAIL'} |`,
+    `| Security (SSRF, DNS & Secrets) | ${securityOk ? 'PASS' : 'FAIL'} |`,
+    `| Live MCP Protocol & Links | ${probeSummary} |`,
+    `| Copy & Visual Polish | ${copySuggestions === 0 ? 'PASS' : `${copySuggestions} polish ${copySuggestions === 1 ? 'tip' : 'tips'} (non-blocking)`} |`,
     '',
     '| Severity | Count |',
     '|---|---|',
@@ -706,6 +1202,17 @@ export function formatReviewComment(report: Omit<ReviewReport, 'comment_markdown
     `| SUGGESTION | ${report.counts.suggestion} |`,
     '',
   ];
+
+  if (report.probe_status === 'completed' && probes.length > 0) {
+    lines.push('### Live Endpoint & Asset Checks', '| Listing | MCP Protocol | Homepage | Icon |', '|---|---|---|---|');
+    for (const p of probes) {
+      const mcpCol = p.mcpDetail ? escapeCell(p.mcpDetail) : 'n/a';
+      const homeCol = p.homepageDetail ? escapeCell(p.homepageDetail) : 'Not set';
+      const iconCol = p.iconDetail ? escapeCell(p.iconDetail) : 'Not set';
+      lines.push(`| \`${escapeCell(p.id)}\` | ${mcpCol} | ${homeCol} | ${iconCol} |`);
+    }
+    lines.push('');
+  }
 
   if (total > 0) {
     lines.push('### Findings', '| Severity | File | Line | Issue |', '|---|---|---|---|');
@@ -717,10 +1224,10 @@ export function formatReviewComment(report: Omit<ReviewReport, 'comment_markdown
     lines.push('All catalog schema, security, house-style, and generated-output checks passed.', '');
   }
 
-  lines.push(`**Review Passes:** Deterministic checks passed${total > 0 ? ' with findings' : ''}; ${report.ai_review_note}`, '');
+  lines.push(`**Review Passes:** Deterministic checks completed${total > 0 ? ' with findings' : ''}; ${report.ai_review_note}`, '');
 
-  if (report.maintainer_checks.length > 0) {
-    lines.push('### Maintainer Quick-Verify', 'External URLs and endpoints are not fetched during PR CI. Maintainer checks:');
+  if (report.maintainer_checks.length > 0 && report.probe_status !== 'completed') {
+    lines.push('### Maintainer Quick-Verify', 'External URLs and endpoints were not fetched during this run. Maintainer checks:');
     for (const check of report.maintainer_checks) {
       lines.push(`- ${check}`);
     }
@@ -738,6 +1245,9 @@ function listingSourceFile(detail: ListingDetail): string {
 
 export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
   const repoRoot = path.resolve(options.repoRoot);
+  const trustedRepoRoot = path.resolve(
+    options.trustedRepoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
+  );
   const changedFiles = options.changedFiles ?? (options.checkAll ? listAllSourceFiles(repoRoot) : []);
   const findings: ReviewFinding[] = [];
 
@@ -745,9 +1255,11 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
   for (const err of errors) {
     findings.push(mapBuildErrorToFinding(repoRoot, err));
   }
+  let dnsFailed = false;
   if (errors.length === 0) {
     const byId = new Map(details.map(detail => [detail.id, detail]));
     for (const issue of await validateCatalogDns(details, options.dnsLookup)) {
+      dnsFailed = true;
       const detail = byId.get(issue.id);
       findings.push({
         severity: 'CRITICAL',
@@ -760,7 +1272,20 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
     }
   }
 
+  let hasSymlink = false;
   for (const relFile of changedFiles) {
+    if (hasSymlinkInPath(repoRoot, relFile)) {
+      hasSymlink = true;
+      findings.push({
+        severity: 'CRITICAL',
+        file: relFile,
+        line: 1,
+        title: 'Symlink not allowed in catalog submission',
+        explanation: 'Catalog PRs must contain regular files only. Remove the symbolic link and commit the actual file contents.',
+        source: 'deterministic',
+      });
+      continue;
+    }
     if (!SOURCE_FILE_RE.test(relFile)) continue;
     const absPath = path.join(repoRoot, relFile);
     if (!fs.existsSync(absPath)) continue;
@@ -787,8 +1312,22 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
     findings.push(...checkCatalogDrift(repoRoot, details));
   }
 
+  let probe_status: 'completed' | 'skipped' = 'skipped';
+  let probes: ProbeResult[] = [];
+  if (options.probe && errors.length === 0 && !dnsFailed && !hasSymlink) {
+    const probeRes = await probeListings({
+      repoRoot,
+      changedFiles,
+      fetchImpl: options.probeFetch,
+      dnsLookup: options.dnsLookup,
+    });
+    probe_status = 'completed';
+    probes = probeRes.probes;
+    findings.push(...probeRes.findings);
+  }
+
   const aiResult = await runAiSemanticReview({
-    repoRoot,
+    repoRoot: trustedRepoRoot,
     diffText: options.diffText ?? '',
     apiKey: options.aiApiKey,
     baseUrl: options.aiBaseUrl,
@@ -803,8 +1342,14 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
     warning: deduped.filter(f => f.severity === 'WARNING').length,
     suggestion: deduped.filter(f => f.severity === 'SUGGESTION').length,
   };
-  const status: 'pass' | 'fail' = deduped.length === 0 ? 'pass' : 'fail';
-  const recommendation: 'Merge' | 'Address before merge' = status === 'pass' ? 'Merge' : 'Address before merge';
+  const blocking = counts.critical + counts.warning;
+  const status: 'pass' | 'fail' = blocking === 0 ? 'pass' : 'fail';
+  const recommendation: ReviewReport['recommendation'] =
+    blocking > 0
+      ? 'Address before merge'
+      : counts.suggestion > 0
+        ? 'Merge (with polish suggestions)'
+        : 'Merge';
   const maintainer_checks = buildMaintainerChecks(repoRoot, changedFiles);
 
   const partial = {
@@ -813,6 +1358,8 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
     counts,
     ai_review_status: aiResult.status,
     ai_review_note: aiResult.note,
+    probe_status,
+    probes,
     findings: deduped,
     maintainer_checks,
     reviewed_files: changedFiles,
@@ -837,6 +1384,7 @@ async function main(): Promise<void> {
   const outputPath = argValue('--output');
   const isExternal = process.argv.includes('--external');
   const skipAi = process.argv.includes('--no-ai');
+  const probe = process.argv.includes('--probe');
   const checkAll = process.argv.includes('--all') || !baseRef;
 
   let changedFiles: string[] = [];
@@ -855,11 +1403,13 @@ async function main(): Promise<void> {
 
   const report = await runReview({
     repoRoot,
+    trustedRepoRoot: defaultRoot,
     changedFiles,
     addedLines,
     diffText,
     isExternal,
     skipAi,
+    probe,
     checkAll,
     aiApiKey: process.env.SCALIX_REVIEW_BOT_API_KEY,
     aiBaseUrl: process.env.SCALIX_AI_BASE_URL,

@@ -12,6 +12,7 @@ import {
   checkCatalogDrift,
   formatReviewComment,
   lintListingText,
+  probeListings,
   runAiSemanticReview,
   runReview,
   scanTextForSecrets,
@@ -178,7 +179,7 @@ payload:
     );
     const checks = buildMaintainerChecks(root, ['mcps/demo-cloud/MCP.yaml', 'mcps/local-tool/MCP.yaml']);
     assert.ok(checks.some(c => c.includes('gh api repos/demo/demo-mcp')));
-    assert.ok(checks.some(c => c.includes('tools/list') && c.includes('https://mcp.demo.example/v1/mcp')));
+    assert.ok(checks.some(c => c.includes('"method":"initialize"') && c.includes('https://mcp.demo.example/v1/mcp')));
     assert.ok(checks.some(c => c.includes('npm view @demo/mcp@1.2.3 version dist.integrity --json')));
     assert.ok(checks.every(c => !c.includes('npx -y')));
   } finally {
@@ -201,12 +202,26 @@ test('formats idempotent PR comment for pass and fail states without em dashes',
   assert.ok(passComment.includes('**Status:** No Issues Found | **Recommendation:** Merge'));
   assert.equal(passComment.includes('—'), false);
 
-  const failComment = formatReviewComment({
-    status: 'fail',
-    recommendation: 'Address before merge',
+  const polishComment = formatReviewComment({
+    status: 'pass',
+    recommendation: 'Merge (with polish suggestions)',
     counts: { critical: 0, warning: 0, suggestion: 1 },
     ai_review_status: 'completed',
     ai_review_note: 'AI semantic pass completed (openai/gpt-4o-mini).',
+    probe_status: 'completed',
+    probes: [
+      {
+        file: 'mcps/demo-cloud/MCP.yaml',
+        id: 'demo-cloud',
+        kind: 'mcp',
+        mcpStatus: 'pass',
+        mcpDetail: 'MCP initialize OK (demo-cloud v1.0.0, 120ms)',
+        homepageStatus: 'pass',
+        homepageDetail: 'HTTP 200',
+        iconStatus: 'missing',
+        iconDetail: 'Not set',
+      },
+    ],
     findings: [
       {
         severity: 'SUGGESTION',
@@ -220,8 +235,32 @@ test('formats idempotent PR comment for pass and fail states without em dashes',
     maintainer_checks: [],
     reviewed_files: ['mcps/demo-cloud/MCP.yaml'],
   });
+  assert.ok(polishComment.includes('**Status:** Passed with 1 Polish Suggestion | **Recommendation:** Merge (with polish suggestions)'));
+  assert.ok(polishComment.includes('## Scalix Marketplace Review Scorecard'));
+  assert.ok(polishComment.includes('### Live Endpoint & Asset Checks'));
+  assert.ok(polishComment.includes('| SUGGESTION | `mcps/demo-cloud/MCP.yaml` | 3 |'));
+  assert.equal(polishComment.includes('—'), false);
+
+  const failComment = formatReviewComment({
+    status: 'fail',
+    recommendation: 'Address before merge',
+    counts: { critical: 0, warning: 1, suggestion: 0 },
+    ai_review_status: 'skipped',
+    ai_review_note: 'AI semantic pass skipped.',
+    findings: [
+      {
+        severity: 'WARNING',
+        file: 'mcps/demo-cloud/MCP.yaml',
+        line: 16,
+        title: 'MCP serverUrl returned HTTP 403 on initialize',
+        explanation: 'Check WAF rules.',
+        source: 'deterministic',
+      },
+    ],
+    maintainer_checks: [],
+    reviewed_files: ['mcps/demo-cloud/MCP.yaml'],
+  });
   assert.ok(failComment.includes('**Status:** 1 Issue Found | **Recommendation:** Address before merge'));
-  assert.ok(failComment.includes('| SUGGESTION | `mcps/demo-cloud/MCP.yaml` | 3 |'));
   assert.equal(failComment.includes('—'), false);
 });
 
@@ -280,6 +319,283 @@ test('real catalog in this repo passes full scalix-review-bot audit with zero fi
   assert.equal(report.status, 'pass');
   assert.equal(report.recommendation, 'Merge');
   assert.ok(report.reviewed_files.length >= 16);
+});
+
+test('probeListings validates MCP initialize (SSE + OAuth 401), homepage/icon polish, and blocks SSRF redirects', async () => {
+  const root = tmpDir();
+  try {
+    writeFile(root, 'mcps/demo-cloud/MCP.yaml', VALID_MCP_YAML);
+    writeFile(
+      root,
+      'mcps/oauth-mcp/MCP.yaml',
+      `id: oauth-mcp
+name: OAuth MCP
+summary: Connects via GitHub OAuth to inspect CI runs and logs.
+description: Hosted MCP server with OAuth sign-in.
+author: OAuth Org
+homepage_url: https://oauth.example/docs
+icon_url: https://oauth.example/icon.png
+trust: community
+version: 1.0.0
+categories:
+  - devtools
+surfaces:
+  - coder
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: oauth-mcp
+  serverUrl: https://oauth.example/mcp
+`,
+    );
+    writeFile(
+      root,
+      'mcps/evil-redirect/MCP.yaml',
+      `id: evil-redirect
+name: Evil Redirect
+summary: Redirects to metadata endpoint to test SSRF protection.
+author: Evil
+homepage_url: https://evil.example/docs
+trust: community
+version: 1.0.0
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: evil-redirect
+  serverUrl: https://evil.example/mcp
+`,
+    );
+
+    const mockFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url === 'https://mcp.demo.example/v1/mcp') {
+        return new Response(
+          'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"demo-cloud","version":"1.2.0"}}}\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+      if (url === 'https://oauth.example/mcp') {
+        return new Response('Unauthorized', {
+          status: 401,
+          headers: { 'www-authenticate': 'Bearer resource_metadata="https://oauth.example/.well-known/oauth-protected-resource/mcp"' },
+        });
+      }
+      if (url === 'https://oauth.example/icon.png') {
+        return new Response('', { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      if (url === 'https://evil.example/mcp') {
+        return new Response('', {
+          status: 302,
+          headers: { location: 'http://169.254.169.254/latest/meta-data' },
+        });
+      }
+      return new Response('OK', { status: 200, headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch;
+
+    const { probes, findings } = await probeListings({
+      repoRoot: root,
+      changedFiles: [
+        'mcps/demo-cloud/MCP.yaml',
+        'mcps/oauth-mcp/MCP.yaml',
+        'mcps/evil-redirect/MCP.yaml',
+      ],
+      fetchImpl: mockFetch,
+      dnsLookup: async () => [{ address: '8.8.8.8', family: 4 }],
+    });
+
+    const demoProbe = probes.find(p => p.id === 'demo-cloud');
+    assert.equal(demoProbe?.mcpStatus, 'pass');
+    assert.ok(demoProbe?.mcpDetail?.includes('demo-cloud v1.2.0'));
+    assert.ok(findings.some(f => f.file === 'mcps/demo-cloud/MCP.yaml' && f.severity === 'SUGGESTION' && f.title.includes('icon_url')));
+
+    const oauthProbe = probes.find(p => p.id === 'oauth-mcp');
+    assert.equal(oauthProbe?.mcpStatus, 'auth_oauth');
+    assert.equal(oauthProbe?.iconStatus, 'pass');
+    assert.equal(findings.filter(f => f.file === 'mcps/oauth-mcp/MCP.yaml').length, 0);
+
+    const evilProbe = probes.find(p => p.id === 'evil-redirect');
+    assert.equal(evilProbe?.mcpStatus, 'warn');
+    assert.ok(findings.some(f => f.file === 'mcps/evil-redirect/MCP.yaml' && f.severity === 'WARNING' && f.explanation.includes('Refused non-public URL')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('probeListings blocks DNS-rebinding redirects, handles open-ended SSE streams, JSON-RPC errors, and 405 legacy SSE', async () => {
+  const root = tmpDir();
+  try {
+    writeFile(
+      root,
+      'mcps/rebind-mcp/MCP.yaml',
+      `id: rebind-mcp
+name: Rebind MCP
+summary: Redirects to a hostname that resolves to loopback.
+author: Test
+homepage_url: https://rebind.example/docs
+icon_url: https://rebind.example/icon.png
+trust: community
+version: 1.0.0
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: rebind-mcp
+  serverUrl: https://rebind.example/mcp
+`,
+    );
+    writeFile(
+      root,
+      'mcps/open-sse/MCP.yaml',
+      `id: open-sse
+name: Open SSE MCP
+summary: Keeps the SSE stream open after emitting the initialize response frame.
+author: Test
+homepage_url: https://sse.example/docs
+icon_url: https://sse.example/icon.png
+trust: community
+version: 1.0.0
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: open-sse
+  serverUrl: https://sse.example/mcp
+`,
+    );
+    writeFile(
+      root,
+      'mcps/rpc-err/MCP.yaml',
+      `id: rpc-err
+name: RPC Error MCP
+summary: Returns a JSON-RPC error object on initialize.
+author: Test
+homepage_url: https://err.example/docs
+icon_url: https://err.example/icon.png
+trust: community
+version: 1.0.0
+payload:
+  kind: mcp
+  transport: http
+  serverLabel: rpc-err
+  serverUrl: https://err.example/mcp
+`,
+    );
+
+    let sseCancelled = false;
+    const mockFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url === 'https://rebind.example/mcp') {
+        return new Response('', {
+          status: 302,
+          headers: { location: 'https://internal-rebind.attacker.example/secret' },
+        });
+      }
+      if (url === 'https://sse.example/mcp') {
+        // Never-closing SSE stream that emits one valid initialize frame
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","serverInfo":{"name":"open-sse","version":"2.0.0"}}}\n\n',
+              ),
+            );
+            // deliberately never calls controller.close()
+          },
+          cancel() {
+            sseCancelled = true;
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      }
+      if (url === 'https://err.example/mcp') {
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32600, message: 'Session required' } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('.png')) {
+        return new Response('', { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      return new Response('OK', { status: 200, headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch;
+
+    const { probes, findings } = await probeListings({
+      repoRoot: root,
+      changedFiles: [
+        'mcps/rebind-mcp/MCP.yaml',
+        'mcps/open-sse/MCP.yaml',
+        'mcps/rpc-err/MCP.yaml',
+      ],
+      fetchImpl: mockFetch,
+      dnsLookup: async hostname => [{
+        address: hostname === 'internal-rebind.attacker.example' ? '127.0.0.1' : '8.8.8.8',
+        family: 4,
+      }],
+    });
+
+    const rebindProbe = probes.find(p => p.id === 'rebind-mcp');
+    assert.equal(rebindProbe?.mcpStatus, 'warn');
+    assert.ok(findings.some(f => f.file === 'mcps/rebind-mcp/MCP.yaml' && f.explanation.includes('Refused private DNS address')));
+
+    const sseProbe = probes.find(p => p.id === 'open-sse');
+    assert.equal(sseProbe?.mcpStatus, 'pass');
+    assert.equal(sseCancelled, true);
+    assert.equal(findings.filter(f => f.file === 'mcps/open-sse/MCP.yaml').length, 0);
+
+    const errProbe = probes.find(p => p.id === 'rpc-err');
+    assert.equal(errProbe?.mcpStatus, 'warn');
+    assert.ok(findings.some(f => f.file === 'mcps/rpc-err/MCP.yaml' && f.explanation.includes('Session required')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('runReview rejects symlinks as CRITICAL and Scorecard marks AWS key findings as security FAIL', async () => {
+  const root = tmpDir();
+  try {
+    writeFile(root, 'mcps/demo-cloud/MCP.yaml', VALID_MCP_YAML);
+    const { details } = buildCatalog(root);
+    writeCatalog(path.join(root, 'dist', 'listings'), details, '2026-11-19T00:00:00Z');
+    fs.mkdirSync(path.join(root, 'mcps', 'sym-evil'), { recursive: true });
+    fs.symlinkSync('/etc/hosts', path.join(root, 'mcps', 'sym-evil', 'MCP.yaml'));
+
+    const report = await runReview({
+      repoRoot: root,
+      changedFiles: ['mcps/sym-evil/MCP.yaml'],
+      skipAi: true,
+      probe: true,
+      dnsLookup: async () => [{ address: '8.8.8.8', family: 4 }],
+    });
+    assert.equal(report.status, 'fail');
+    assert.ok(report.findings.some(f => f.severity === 'CRITICAL' && f.title.includes('Symlink')));
+    assert.equal(report.probe_status, 'skipped');
+    assert.ok(report.comment_markdown.includes('| Security (SSRF, DNS & Secrets) | FAIL |'));
+
+    const awsComment = formatReviewComment({
+      status: 'fail',
+      recommendation: 'Address before merge',
+      counts: { critical: 1, warning: 0, suggestion: 0 },
+      ai_review_status: 'skipped',
+      ai_review_note: 'skipped',
+      findings: [
+        {
+          severity: 'CRITICAL',
+          file: 'mcps/demo-cloud/MCP.yaml',
+          line: 5,
+          title: 'Potential AWS access key ID detected',
+          explanation: 'Remove key.',
+          source: 'deterministic',
+        },
+      ],
+      maintainer_checks: [],
+      reviewed_files: ['mcps/demo-cloud/MCP.yaml'],
+    });
+    assert.ok(awsComment.includes('| Security (SSRF, DNS & Secrets) | FAIL |'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('runReview blocks a public hostname when any DNS answer is private', async () => {
