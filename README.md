@@ -1,6 +1,8 @@
 # Scalix Marketplace
 
 [![Catalog CI](https://github.com/scalixworld/scalix-marketplace/actions/workflows/build-catalog.yml/badge.svg)](https://github.com/scalixworld/scalix-marketplace/actions/workflows/build-catalog.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Live Directory](https://img.shields.io/badge/Directory-scalix.world%2Fmarketplace-7c3aed.svg)](https://scalix.world/marketplace)
 
 The open, Git-backed catalog of MCP servers, skills, rules, and subagents for **Scalix Coder**, **Scalix IDE**, and **Scalix Editor**.
 
