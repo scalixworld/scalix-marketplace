@@ -1,0 +1,38 @@
+{
+  "id": "magic-hour",
+  "kind": "mcp",
+  "name": "Magic Hour",
+  "summary": "Create and edit video, images, and audio, including image to video, face swap, lip sync, and video translation.",
+  "description": "Magic Hour's hosted MCP server over Streamable HTTP (https://mcp.magichour.ai/). Agents can turn text or images into video, swap faces, sync lips, translate videos, generate and edit images, and create voice audio, then wait for each project and return the finished file. Authenticates with a Magic Hour API key as a Bearer token. Generations spend credits from the connected account.",
+  "author": "Magic Hour",
+  "homepage_url": "https://magichour.ai/mcp",
+  "icon_url": "",
+  "trust": "community",
+  "install_count": 0,
+  "version": "1.0.0",
+  "featured": false,
+  "categories": [
+    "design",
+    "media"
+  ],
+  "tags": [
+    "magic-hour",
+    "video",
+    "image",
+    "audio",
+    "lip-sync",
+    "face-swap"
+  ],
+  "surfaces": [
+    "coder",
+    "ide",
+    "editor"
+  ],
+  "payload": {
+    "kind": "mcp",
+    "transport": "http",
+    "serverLabel": "magic-hour",
+    "serverUrl": "https://mcp.magichour.ai/",
+    "authorizationEnv": "MAGIC_HOUR_API_KEY"
+  }
+}
