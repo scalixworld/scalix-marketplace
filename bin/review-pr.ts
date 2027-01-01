@@ -54,6 +54,7 @@ export interface ReviewReport {
   ai_review_note: string;
   probe_status?: 'completed' | 'skipped';
   probes?: ProbeResult[];
+  attestation_status?: 'pass' | 'missing' | 'not_required';
   findings: ReviewFinding[];
   maintainer_checks: string[];
   reviewed_files: string[];
@@ -66,6 +67,7 @@ export interface ReviewOptions {
   changedFiles?: string[];
   addedLines?: Array<{ file: string; line: number; text: string }>;
   diffText?: string;
+  prBody?: string;
   isExternal?: boolean;
   skipAi?: boolean;
   probe?: boolean;
@@ -1154,6 +1156,39 @@ export async function probeListings(params: {
   return { probes, findings, skippedCount };
 }
 
+const ATTESTATION_CHECKS: Array<{ label: string; re: RegExp }> = [
+  { label: 'Authority & rights', re: /^-\s*\[[xX]\]\s*\*\*Authority\s*&\s*rights:\*\*/m },
+  { label: 'License & terms', re: /^-\s*\[[xX]\]\s*\*\*License\s*&\s*terms:\*\*/m },
+  { label: 'Safety & billing disclosure', re: /^-\s*\[[xX]\]\s*\*\*Safety\s*&\s*billing\s+disclosure:\*\*/m },
+];
+
+export function checkPublisherAttestation(prBody: string | undefined, isExternal: boolean): {
+  status: 'pass' | 'missing' | 'not_required';
+  findings: ReviewFinding[];
+} {
+  if (!isExternal || prBody === undefined) {
+    return { status: 'not_required', findings: [] };
+  }
+  const missing = ATTESTATION_CHECKS.filter(item => !item.re.test(prBody)).map(item => item.label);
+  if (missing.length === 0) {
+    return { status: 'pass', findings: [] };
+  }
+  return {
+    status: 'missing',
+    findings: [
+      {
+        severity: 'WARNING',
+        file: 'PR description',
+        line: 1,
+        title: `Complete Publisher Attestation (${missing.join(', ')})`,
+        explanation:
+          'Check all 3 boxes under "## Publisher Attestation" in the PR description (Authority & rights, License & terms, Safety & billing disclosure) before merge.',
+        source: 'deterministic',
+      },
+    ],
+  };
+}
+
 export function formatReviewComment(report: Omit<ReviewReport, 'comment_markdown'>): string {
   const total = report.findings.length;
   const blocking = report.counts.critical + report.counts.warning;
@@ -1193,6 +1228,9 @@ export function formatReviewComment(report: Omit<ReviewReport, 'comment_markdown
     `| Schema & Catalog Sync | ${schemaOk ? 'PASS' : 'FAIL'} |`,
     `| Security (SSRF, DNS & Secrets) | ${securityOk ? 'PASS' : 'FAIL'} |`,
     `| Live MCP Protocol & Links | ${probeSummary} |`,
+    ...(report.attestation_status && report.attestation_status !== 'not_required'
+      ? [`| Publisher Attestation | ${report.attestation_status === 'pass' ? 'PASS (all 3 boxes checked)' : 'ACTION NEEDED (check boxes in PR description)'} |`]
+      : []),
     `| Copy & Visual Polish | ${copySuggestions === 0 ? 'PASS' : `${copySuggestions} polish ${copySuggestions === 1 ? 'tip' : 'tips'} (non-blocking)`} |`,
     '',
     '| Severity | Count |',
@@ -1326,6 +1364,9 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
     findings.push(...probeRes.findings);
   }
 
+  const attestation = checkPublisherAttestation(options.prBody, options.isExternal === true);
+  findings.push(...attestation.findings);
+
   const aiResult = await runAiSemanticReview({
     repoRoot: trustedRepoRoot,
     diffText: options.diffText ?? '',
@@ -1360,6 +1401,7 @@ export async function runReview(options: ReviewOptions): Promise<ReviewReport> {
     ai_review_note: aiResult.note,
     probe_status,
     probes,
+    attestation_status: attestation.status,
     findings: deduped,
     maintainer_checks,
     reviewed_files: changedFiles,
@@ -1382,6 +1424,10 @@ async function main(): Promise<void> {
   const baseRef = argValue('--base');
   const headRef = argValue('--head') ?? 'HEAD';
   const outputPath = argValue('--output');
+  const prBodyFile = argValue('--pr-body-file');
+  const prBody = prBodyFile && fs.existsSync(path.resolve(prBodyFile))
+    ? fs.readFileSync(path.resolve(prBodyFile), 'utf-8')
+    : undefined;
   const isExternal = process.argv.includes('--external');
   const skipAi = process.argv.includes('--no-ai');
   const probe = process.argv.includes('--probe');
@@ -1407,6 +1453,7 @@ async function main(): Promise<void> {
     changedFiles,
     addedLines,
     diffText,
+    prBody,
     isExternal,
     skipAi,
     probe,

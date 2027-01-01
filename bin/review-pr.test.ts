@@ -10,6 +10,7 @@ import {
   BOT_MARKER,
   buildMaintainerChecks,
   checkCatalogDrift,
+  checkPublisherAttestation,
   formatReviewComment,
   lintListingText,
   probeListings,
@@ -596,6 +597,34 @@ test('runReview rejects symlinks as CRITICAL and Scorecard marks AWS key finding
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('checkPublisherAttestation validates external PR checkboxes and ignores internal PRs', () => {
+  const checkedBody = `## Publisher Attestation
+- [x] **Authority & rights:** I am authorized.
+- [X] **License & terms:** MIT + Terms.
+- [x] **Safety & billing disclosure:** Safe.
+`;
+  const uncheckedBody = `## Publisher Attestation
+- [x] **Authority & rights:** I am authorized.
+- [ ] **License & terms:** MIT + Terms.
+- [ ] **Safety & billing disclosure:** Safe.
+`;
+
+  const passRes = checkPublisherAttestation(checkedBody, true);
+  assert.equal(passRes.status, 'pass');
+  assert.deepEqual(passRes.findings, []);
+
+  const missingRes = checkPublisherAttestation(uncheckedBody, true);
+  assert.equal(missingRes.status, 'missing');
+  assert.equal(missingRes.findings.length, 1);
+  assert.equal(missingRes.findings[0].severity, 'WARNING');
+  assert.ok(missingRes.findings[0].title.includes('License & terms'));
+  assert.ok(missingRes.findings[0].title.includes('Safety & billing disclosure'));
+
+  const internalRes = checkPublisherAttestation(uncheckedBody, false);
+  assert.equal(internalRes.status, 'not_required');
+  assert.deepEqual(internalRes.findings, []);
 });
 
 test('runReview blocks a public hostname when any DNS answer is private', async () => {

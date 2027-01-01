@@ -53,7 +53,7 @@ This repo is a curated, Git-backed catalog. There is no submission endpoint and 
 
    All checks must pass before you open a PR, and `dist/listings/` must match `pnpm run generate` with zero diff.
 
-7. Open a PR against `main`. Every PR runs through `scalix-review-bot` (`.github/workflows/scalix-review-bot.yml`), which checks schema validity, trust tier, `dist/listings/` freshness, leaked credentials, SSRF URLs, and copy quality before a maintainer merges.
+7. Open a PR against `main` and check the 3 boxes under **Publisher Attestation** in the PR description. `scalix-review-bot` runs automatically on every PR (including first-time external fork PRs) and posts a **Marketplace Review Scorecard** covering schema validity, trust tier, `dist/listings/` sync, leaked credentials, SSRF/DNS safety, live MCP `initialize` / OAuth discovery, `homepage_url` and `icon_url` checks, copy polish, and attestation status. If you edit the PR description to check a missed box, the Scorecard refreshes automatically.
 
 ## Maintainer skill sync
 
