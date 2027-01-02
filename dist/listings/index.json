@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-01T13:41:54.945Z",
+  "generated_at": "2027-01-02T19:53:25.185Z",
   "count": 49,
   "listings": [
     {
@@ -1459,10 +1459,10 @@
       "id": "zipline",
       "kind": "mcp",
       "name": "Zipline",
-      "summary": "List GitHub Actions runs on Zipline runners, read job logs, rerun or cancel jobs, and check run costs.",
+      "summary": "List GitHub Actions runs on Zipline runners, read job logs, rerun jobs or cancel runs, and check run costs.",
       "author": "Zipline",
       "homepage_url": "https://zipline.fast/docs/mcp",
-      "icon_url": "",
+      "icon_url": "https://zipline.fast/icon-512.png",
       "trust": "community",
       "install_count": 0,
       "version": "1.0.0",

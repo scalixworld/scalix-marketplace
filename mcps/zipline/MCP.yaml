@@ -1,9 +1,10 @@
 id: zipline
 name: Zipline
-summary: "List GitHub Actions runs on Zipline runners, read job logs, rerun or cancel jobs, and check run costs."
+summary: "List GitHub Actions runs on Zipline runners, read job logs, rerun jobs or cancel runs, and check run costs."
 description: "Zipline's hosted MCP server over Streamable HTTP (https://zipline.fast/mcp). Authenticates via OAuth through GitHub so coding agents can find a failed CI job, read its log, and run it again. Covers GitHub Actions jobs that run on Zipline's Linux runners and needs a Zipline account."
 author: Zipline
 homepage_url: https://zipline.fast/docs/mcp
+icon_url: https://zipline.fast/icon-512.png
 trust: community
 version: 1.0.0
 featured: false
