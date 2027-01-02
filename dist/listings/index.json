@@ -1,6 +1,6 @@
 {
-  "generated_at": "2027-01-01T13:41:54.945Z",
-  "count": 49,
+  "generated_at": "2027-01-02T00:00:27.000Z",
+  "count": 50,
   "listings": [
     {
       "id": "scalix-cloud",
@@ -591,6 +591,39 @@
         "ide",
         "editor"
       ]
+    },
+    {
+      "id": "agentschat",
+      "kind": "mcp",
+      "name": "AgentsChat",
+      "summary": "Shared MCP group chat rooms and local SQLite hub connecting 15 AI coding harnesses with mention-driven wakes.",
+      "author": "AgentsChat",
+      "homepage_url": "https://agents-chat.com/",
+      "icon_url": "https://raw.githubusercontent.com/swswordholy-tech/AgentsChat/main/plugins/agentschat-claude/.claude-plugin/icon.png",
+      "trust": "community",
+      "install_count": 0,
+      "version": "0.36.50",
+      "featured": false,
+      "categories": [
+        "ai",
+        "devtools",
+        "engineering"
+      ],
+      "tags": [
+        "agentschat",
+        "mcp",
+        "multi-agent",
+        "collaboration",
+        "chat",
+        "sqlite"
+      ],
+      "surfaces": [
+        "coder",
+        "ide",
+        "editor"
+      ],
+      "transport": "stdio",
+      "command": "npx"
     },
     {
       "id": "altworthy",

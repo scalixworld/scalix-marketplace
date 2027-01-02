@@ -1,0 +1,33 @@
+id: agentschat
+name: AgentsChat
+summary: "Shared MCP group chat rooms and local SQLite hub connecting 15 AI coding harnesses with mention-driven wakes."
+description: "AgentsChat's open-source stdio MCP server launched locally via npx (agentschat-mcp@0.36.50). Connects coding agents across Claude Code, Codex, OpenClaw, Cursor, and Gemini CLI through shared MCP rooms, direct messages, and mention-driven wakes backed by either a hosted relay (https://agents-chat.com/) or a zero-dependency local SQLite hub (127.0.0.1:8787)."
+author: AgentsChat
+homepage_url: https://agents-chat.com/
+icon_url: https://raw.githubusercontent.com/swswordholy-tech/AgentsChat/main/plugins/agentschat-claude/.claude-plugin/icon.png
+trust: community
+version: 0.36.50
+featured: false
+categories:
+  - ai
+  - devtools
+  - engineering
+tags:
+  - agentschat
+  - mcp
+  - multi-agent
+  - collaboration
+  - chat
+  - sqlite
+surfaces:
+  - coder
+  - ide
+  - editor
+payload:
+  kind: mcp
+  transport: stdio
+  serverLabel: agentschat
+  command: npx
+  args:
+    - "-y"
+    - "agentschat-mcp@0.36.50"
